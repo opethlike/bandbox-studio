@@ -141,6 +141,7 @@ final class Probe: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     var responseReceived = false
     var detailQueried = false
     var queriedPresetID: UInt8?
+    var inventoryFragments = Set<UInt8>()
     var controlACK = false
     var controlReply = false
     let driveTest = configuredDriveTest
@@ -535,6 +536,15 @@ final class Probe: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
         if queried, error == nil, data.count >= 8, data[0] == 0, data[1] == 0xDD,
            (data[2] == 1 || ((readCurrent || controlRequested) && data[2] == 3)), data[3] == 0, data[4] > 0, data[5] < data[4] {
             responseReceived = true
+            // Fragment data[5] of data[4]; the first one names the feature.
+            // Finish when all have arrived instead of idling until the
+            // deadline. Python still validates the reassembled inventory.
+            if readPresets, data[2] == 1,
+               characteristic.uuid.uuidString == "65786365-6C70-6F69-6E74-2E636F6D0001",
+               data[5] > 0 || (data.count >= 12 && data[10] == 0x40 && data[11] == 0x34) {
+                inventoryFragments.insert(data[5])
+                if inventoryFragments.count == Int(data[4]) { finish() }
+            }
         }
     }
 }
