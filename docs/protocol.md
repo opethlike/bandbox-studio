@@ -26,7 +26,15 @@ fresh press to make it discoverable at all, and even then the name
 doesn't always come through on the first advertisement. A name-only
 filter never finds it in that state.
 
-To handle this, discovery now runs in two passes:
+An amp that macOS already has connected (for example as its speaker) is used
+directly, without scanning, if it exposes the control service and its name
+matches the configured model. A Solo in that state was observed under two
+CoreBluetooth identifiers at once: a stable one for the existing connection,
+and an LE one that changed within minutes. Counting both made discovery
+refuse a single amp as "multiple devices". Two connected matches are still
+refused.
+
+Otherwise, discovery runs in two passes:
 
 1. **Named pass**: scan for most of the `--seconds` budget
    (`max(seconds/2, seconds-10.0)` -- a 10s tail, or half the budget for

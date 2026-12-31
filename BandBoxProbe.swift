@@ -226,6 +226,17 @@ final class Probe: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
                     finish()
                     return
                 }
+                // An amp already connected to this Mac (for example as its
+                // speaker) can also advertise over LE under a second
+                // identifier. Scanning would count that as another amp and
+                // refuse both, so use the connected one.
+                if let peripheral = matches.first {
+                    target = peripheral
+                    peripheral.delegate = self
+                    emit("retrieved_target", ["id": peripheral.identifier.uuidString, "name": peripheral.name ?? ""])
+                    central.connect(peripheral, options: nil)
+                    return
+                }
             }
             if let index = CommandLine.arguments.firstIndex(of: "--id"),
                CommandLine.arguments.count > index + 1,
