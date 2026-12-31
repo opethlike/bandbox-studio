@@ -123,6 +123,31 @@ let configuredDriveTest: DriveRoundTrip? = {
     }
 }()
 
+/// Recognizes a complete 0x3440 GET reply, reassembled in order like
+/// guitar_protocol.inventory_result. Unrelated or mismatched frames never
+/// complete it; the probe then runs to its deadline as before.
+struct InventoryReply {
+    private var payload = [UInt8]()
+    private var count: UInt8 = 0
+    private var next: UInt8 = 0
+
+    mutating func completes(with frame: [UInt8]) -> Bool {
+        guard frame.count >= 8, Array(frame[0..<4]) == [0x00, 0xDD, 0x01, 0x00], frame[5] < frame[4],
+              Int(frame[6]) + (Int(frame[7]) << 8) == frame.count - 8 else { return false }
+        if frame[5] == 0 {
+            payload = []
+            count = frame[4]
+        } else if frame[4] != count || frame[5] != next {
+            count = 0
+            return false
+        }
+        payload += frame[8...]
+        next = frame[5] + 1
+        // Status 0, then the inventory feature ID.
+        return next == count && payload.starts(with: [0x00, 0x00, 0x40, 0x34])
+    }
+}
+
 final class Probe: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     var central: CBCentralManager!
     var target: CBPeripheral?
@@ -141,6 +166,7 @@ final class Probe: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     var responseReceived = false
     var detailQueried = false
     var queriedPresetID: UInt8?
+    var inventoryReply = InventoryReply()
     var controlACK = false
     var controlReply = false
     let driveTest = configuredDriveTest
@@ -224,6 +250,17 @@ final class Probe: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
                 if matches.count > 1 {
                     emit("error", ["message": "Multiple connected BandBox devices; specify an inspected --id."])
                     finish()
+                    return
+                }
+                // An amp already connected to this Mac (for example as its
+                // speaker) can also advertise over LE under a second
+                // identifier. Scanning would count that as another amp and
+                // refuse both, so use the connected one.
+                if let peripheral = matches.first {
+                    target = peripheral
+                    peripheral.delegate = self
+                    emit("retrieved_target", ["id": peripheral.identifier.uuidString, "name": peripheral.name ?? ""])
+                    central.connect(peripheral, options: nil)
                     return
                 }
             }
@@ -524,6 +561,13 @@ final class Probe: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
         if queried, error == nil, data.count >= 8, data[0] == 0, data[1] == 0xDD,
            (data[2] == 1 || ((readCurrent || controlRequested) && data[2] == 3)), data[3] == 0, data[4] > 0, data[5] < data[4] {
             responseReceived = true
+            // Finish once the whole inventory has arrived instead of idling
+            // until the deadline. Python still validates it.
+            if readPresets, data[2] == 1,
+               characteristic.uuid.uuidString == "65786365-6C70-6F69-6E74-2E636F6D0001",
+               inventoryReply.completes(with: [UInt8](data)) {
+                finish()
+            }
         }
     }
 }
